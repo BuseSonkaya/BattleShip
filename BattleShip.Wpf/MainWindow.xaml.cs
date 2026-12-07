@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private ComputerController _aiController = null!;
     private AttackMode _mode = AttackMode.Fire;
     private bool _aiThinking;
+    private bool _gameOverShown;
 
     private bool MyTurn => !_game.IsOver && !_aiThinking && _game.Current == _me;
 
@@ -35,7 +36,7 @@ public partial class MainWindow : Window
         _me = new Player("Sen");
         _ai = new Player("Bilgisayar");
 
-        var placer = new AutoPlacer(_random);       // T4
+        var placer = new AutoPlacer(_random);                   // T4
         placer.PlaceFleet(_me.Board);
         placer.PlaceFleet(_ai.Board);
         _aiController = new ComputerController(_random);
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
             : new Game(_ai, _ai.Board, _me, _me.Board);
 
         _mode = AttackMode.Fire;
+        _gameOverShown = false;
         LogList.Items.Clear();
         Log($"Zar: sen {roll.FirstPlayerRoll}, bilgisayar {roll.SecondPlayerRoll}. {_game.Current.Name} başlıyor.");
         Redraw();
@@ -82,20 +84,29 @@ public partial class MainWindow : Window
         }
 
         Redraw();
+
+        if (_game.IsOver)
+        {
+            ShowGameOverIfNeeded();   // oyun bittiyse bilgisayar döngüsünü başlatma
+            return;
+        }
+
         await RunComputerTurnsAsync();
     }
 
     // ---------- Bilgisayarın hamleleri ----------
     private async Task RunComputerTurnsAsync()
     {
-        var game = _game;   // bu arada "Yeni oyun"a basılırsa eski oyunun döngüsü dursun
+        var game = _game;   // bu arada yeni oyun başlarsa eski oyunun döngüsü dursun
         _aiThinking = true;
         Redraw();
 
         while (game == _game && !game.IsOver && game.Current == _ai)
         {
             await Task.Delay(700);   // oyuncu bilgisayarın hamlesini görebilsin
-            if (game != _game) return;
+
+            // Beklerken durum değiştiyse (yeni oyun, oyun bitti, sıra geçti) hamle yapma.
+            if (game != _game || game.IsOver || game.Current != _ai) return;
 
             var move = _aiController.ChooseMove(game, _ai);
             game.Apply(_ai, move);
@@ -108,7 +119,24 @@ public partial class MainWindow : Window
         {
             _aiThinking = false;
             Redraw();
+            ShowGameOverIfNeeded();
         }
+    }
+
+    // E1–E2: oyun bitince kazananı ilan et ve tekrar oynamayı sor.
+    // E4'e göre mod seçim ekranına dönülmeli; o ekran gelene kadar doğrudan yeni oyun başlar.
+    private void ShowGameOverIfNeeded()
+    {
+        if (!_game.IsOver || _gameOverShown) return;
+        _gameOverShown = true;
+
+        string text = _game.Winner == _me ? "Kazandın!" : "Kaybettin.";
+        Log(text);
+
+        var answer = MessageBox.Show($"{text}\n\nTekrar oynamak ister misin?", "Oyun bitti",
+                                     MessageBoxButton.YesNo, MessageBoxImage.Information);
+        if (answer == MessageBoxResult.Yes)
+            StartNewGame();
     }
 
     // ---------- Radar / torpido modları ----------
