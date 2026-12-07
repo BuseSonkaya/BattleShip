@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="BattleShip.Core.Tests/BattleShip.Core.Tests.csproj" />
+  <Project Path="BattleShip.Core/BattleShip.Core.csproj" />
+  <Project Path="BattleShip.Wpf/BattleShip.Wpf.csproj" />
+</Solution>
