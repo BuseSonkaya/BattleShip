@@ -5,15 +5,17 @@ using BattleShip.Core;
 
 namespace BattleShip.Wpf;
 
-// 10×10 tahta + çevresinde 1 hücrelik kenar (harf/rakam etiketleri ve torpido önizlemesi için, P4).
+// 10×10 tahta + çevresinde 1 hücrelik kenar (harf/rakam etiketleri ve önizlemede taşan kısım için).
 public class BoardGrid : UserControl
 {
     private const int CellSize = 30;
     private const int N = Coordinate.BoardSize;
     private readonly Border[,] _cells = new Border[N + 2, N + 2];   // satır/sütun -1..10
 
-    public event Action<Coordinate>? CellClicked;
-    public event Action<Coordinate?>? CellHovered;   // null = fare tahtadan çıktı
+    public event Action<Coordinate>? CellClicked;         // fare tuşuna basıldı
+    public event Action<Coordinate>? CellReleased;        // fare tuşu bırakıldı
+    public event Action<Coordinate>? CellDoubleClicked;   // çift tıklama
+    public event Action<Coordinate?>? CellHovered;        // null = fare tahtadan çıktı
 
     public BoardGrid()
     {
@@ -41,7 +43,12 @@ public class BoardGrid : UserControl
 
                 if (coord.IsInside)
                 {
-                    border.MouseLeftButtonDown += (_, _) => CellClicked?.Invoke(coord);
+                    border.MouseLeftButtonDown += (_, e) =>
+                    {
+                        if (e.ClickCount == 2) CellDoubleClicked?.Invoke(coord);
+                        else CellClicked?.Invoke(coord);
+                    };
+                    border.MouseLeftButtonUp += (_, _) => CellReleased?.Invoke(coord);
                     border.MouseEnter += (_, _) => CellHovered?.Invoke(coord);
                 }
 

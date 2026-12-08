@@ -216,4 +216,67 @@ public class BoardTests
         Assert.Equal(new[] { Coordinate.Parse("B3"), Coordinate.Parse("B4") }, shipCells);
     }
 
+    //Taşıma döndürme testler
+    [Fact]
+    public void TahtaKilitliyken_TasimaDondurmeVeYerlesimYapilamaz()
+    {
+        var board = new Board();
+        var ship = H(2, "B2");
+
+        board.TryPlace(ship);
+        board.Lock();
+
+        Assert.False(board.TryMove(ship, Coordinate.Parse("D4")));
+        Assert.False(board.TryRotate(ship));
+        Assert.False(board.TryPlace(H(2, "F5")));
+
+        Assert.Same(ship, board.Ships[0]);
+        Assert.Single(board.Ships);
+    }
+
+    [Fact]
+    public void TahtaKilitliyken_Clear_ExceptionFirlatir()
+    {
+        var board = new Board();
+        board.TryPlace(H(2, "B2"));
+
+        board.Lock();
+
+        Assert.Throws<InvalidOperationException>(() => board.Clear());
+
+        Assert.Single(board.Ships);
+    }
+
+    [Fact]
+    public void ShipAt_GemiOlanHucredeGemiyi_BosHucredeNullDondurur()
+    {
+        var board = new Board();
+        var ship = H(2, "B2");
+
+        board.TryPlace(ship);
+
+        Assert.Same(ship, board.ShipAt(Coordinate.Parse("B2")));
+        Assert.Null(board.ShipAt(Coordinate.Parse("E5")));
+    }
+
+    [Fact]
+    public void CanMove_GecerliKonumdaTrue_CakismadaFalseDoner_TahtayiDegistirmez()
+    {
+        var board = new Board();
+
+        var ship1 = H(2, "B2");
+        var ship2 = H(2, "D2");
+
+        board.TryPlace(ship1);
+        board.TryPlace(ship2);
+
+        Assert.True(board.CanMove(ship1, Coordinate.Parse("A1")));
+        Assert.False(board.CanMove(ship1, Coordinate.Parse("D2")));
+
+        Assert.Same(ship1, board.ShipAt(Coordinate.Parse("B2")));
+        Assert.Same(ship2, board.ShipAt(Coordinate.Parse("D2")));
+
+        Assert.Equal(2, board.Ships.Count);
+    }
+
 }
