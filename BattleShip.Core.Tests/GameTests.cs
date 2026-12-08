@@ -139,4 +139,52 @@ public class GameTests
         game.Fire(a, C("B5"));
         Assert.Throws<InvalidOperationException>(() => game.UseTorpedo(a, C("B5")));
     }
+
+
+    [Fact]
+    public void CanApply_GecerliAtis_TrueDoner()
+    {
+        var (game, a, _) = NewGame();
+
+        bool ok = game.CanApply(
+            a,
+            new Move(MoveType.Fire, C("E5")),
+            out var error);
+
+        Assert.True(ok);
+        Assert.Equal("", error);
+        Assert.Same(a, game.Current);                                    
+        Assert.Equal(CellState.Unknown, a.Target[C("E5")]);              
+    }
+
+    [Fact]
+    public void CanApply_SirasiOlmayanOyuncu_FalseDoner()
+    {
+        var (game, _, b) = NewGame();
+
+        bool ok = game.CanApply(
+            b,
+            new Move(MoveType.Fire, C("E5")),
+            out var error);
+
+        Assert.False(ok);
+        Assert.NotEqual("", error);
+    }
+
+    [Fact]
+    public void CanApply_TasanRadarAlani_HakTuketmez()
+    {
+        var (game, a, _) = NewGame();
+
+        bool ok = game.CanApply(
+            a,
+            new Move(MoveType.Radar, C("H8")),
+            out var error);
+
+        Assert.False(ok);
+        Assert.NotEqual("", error);
+        Assert.Equal(3, a.RadarsLeft);
+    }
+
+
 }

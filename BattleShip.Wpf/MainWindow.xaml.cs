@@ -1,4 +1,7 @@
-﻿using System.Windows;
+﻿using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Windows;
 using System.Windows.Media;
 using BattleShip.Core;
 
@@ -6,7 +9,7 @@ namespace BattleShip.Wpf;
 
 public partial class MainWindow : Window
 {
-    private enum Phase { Placement, Playing }
+    private enum Phase { Placement, Connecting, Playing }
     private enum AttackMode { Fire, Radar, Torpedo }
 
     private static readonly Brush PreviewOk = new SolidColorBrush(Color.FromArgb(170, 0, 200, 0));
@@ -15,16 +18,23 @@ public partial class MainWindow : Window
 
     private readonly Random _random = new();
     private Phase _phase;
-    private Game? _game;                       // yerleştirme aşamasında henüz oyun yok
-    private Player _me = null!, _ai = null!;
-    private ComputerController _aiController = null!;
+    private Game? _game;                           // yerleştirme aşamasında henüz oyun yok
+    private Player _me = null!;
+    private Player _opponent = null!;              // bilgisayar ya da ağdaki rakibin yerel kopyası
+    private ComputerController? _aiController;     // sadece bilgisayara karşı
+    private HumanController? _human;               // sadece ağ oyununda
+    private TcpHost? _host;
+    private TcpChannel? _channel;
+    private int _session;                          // yeni oyun başlayınca eski bağlantının hataları yok sayılır
     private AttackMode _mode = AttackMode.Fire;
     private bool _aiThinking;
     private bool _gameOverShown;
 
     // Sürükleme durumu (T6)
     private Ship? _dragShip;
-    private int _dragRowOffset, _dragColOffset;   // tutulan hücrenin geminin başına uzaklığı
+    private int _dragRowOffset, _dragColOffset;
+
+    private bool IsNetworkGame => _human != null;
 
     private bool MyTurn =>
         _phase == Phase.Playing && _game != null && !_game.IsOver && !_aiThinking && _game.Current == _me;
@@ -41,7 +51,15 @@ public partial class MainWindow : Window
         EnemyGrid.CellClicked += EnemyCell_Clicked;
         EnemyGrid.CellHovered += EnemyCell_Hovered;
 
+        MyIpText.Text = $"Senin IP adresin: {LocalIp()}";
         StartPlacement();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _session++;          // kapanırken oluşan bağlantı hataları yok sayılsın
+        CloseConnection();
+        base.OnClosed(e);
     }
 
     // =====================================================================
@@ -50,23 +68,31 @@ public partial class MainWindow : Window
 
     private void StartPlacement()
     {
+        CloseConnection();
+        _session++;
+
         _phase = Phase.Placement;
         _game = null;
+        _human = null;
+        _aiController = null;
         _me = new Player("Sen");
-        _ai = new Player("Bilgisayar");
+        _opponent = new Player("Bilgisayar");   // ağ oyununda NetworkSetup "Rakip" adında bir kopya oluşturur
 
-        var placer = new AutoPlacer(_random);   // T4: rastgele başlangıç yerleşimi
-        placer.PlaceFleet(_me.Board);
-        placer.PlaceFleet(_ai.Board);
-        _aiController = new ComputerController(_random);
+        new AutoPlacer(_random).PlaceFleet(_me.Board);   // T4
 
         _mode = AttackMode.Fire;
+        _aiThinking = false;
         _gameOverShown = false;
         _dragShip = null;
 
         LogList.Items.Clear();
-        Log("Gemilerini yerleştir: sürükleyerek taşı, çift tıklayarak döndür. Hazır olunca Başla'ya bas.");
+        Log("Gemilerini yerleştir: sürükleyerek taşı, çift tıklayarak döndür. Oyun modunu seç ve Başla'ya bas.");
         Redraw();
+    }
+
+    private void ModeRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded) Redraw();   // pencere yüklenirken çağrılırsa diğer kontroller henüz hazır değil
     }
 
     private void AutoPlace_Click(object sender, RoutedEventArgs e)   // T5
@@ -80,18 +106,26 @@ public partial class MainWindow : Window
     {
         if (_phase != Phase.Placement) return;
 
-        _me.Board.Lock();                       // T12
-        _ai.Board.Lock();
+        if (ComputerRadio.IsChecked == true)
+        {
+            await StartComputerGameAsync();
+            return;
+        }
 
-        var roll = StartRoll.Decide(new RandomDice(_random));   // S1
-        _game = roll.FirstPlayerStarts
-            ? new Game(_me, _me.Board, _ai, _ai.Board)
-            : new Game(_ai, _ai.Board, _me, _me.Board);
-        _phase = Phase.Playing;
+        bool isHost = HostRadio.IsChecked == true;
+        if (!int.TryParse(PortBox.Text, out int port) || port is < 1 or > 65535)
+        {
+            Log("Geçersiz port: 1 ile 65535 arasında bir sayı gir.");
+            return;
+        }
+        string ip = IpBox.Text.Trim();
+        if (!isHost && ip.Length == 0)
+        {
+            Log("Sunucunun IP adresini gir.");
+            return;
+        }
 
-        Log($"Zar: sen {roll.FirstPlayerRoll}, bilgisayar {roll.SecondPlayerRoll}. {_game.Current.Name} başlıyor.");
-        Redraw();
-        await RunComputerTurnsAsync();
+        await StartNetworkGameAsync(isHost, ip, port);
     }
 
     // Sürüklemeyi başlat: tıklanan hücrede gemi varsa onu tut.
@@ -165,68 +199,45 @@ public partial class MainWindow : Window
         new(hovered.Row - _dragRowOffset, hovered.Col - _dragColOffset);
 
     // =====================================================================
-    // Oyun aşaması
+    // Bilgisayara karşı oyun (M1)
     // =====================================================================
 
-    private async void EnemyCell_Clicked(Coordinate target)
+    private async Task StartComputerGameAsync()
     {
-        if (!MyTurn) return;
-        var game = _game!;
+        _me.Board.Lock();                                       // T12
+        new AutoPlacer(_random).PlaceFleet(_opponent.Board);
+        _opponent.Board.Lock();
+        _aiController = new ComputerController(_random);
 
-        try
-        {
-            switch (_mode)
-            {
-                case AttackMode.Fire:
-                    var result = game.Fire(_me, target);
-                    Log($"Sen: {target} → {Describe(result.Outcome)}");
-                    break;
-                case AttackMode.Radar:
-                    var shipCells = game.UseRadar(_me, target);
-                    Log($"Sen: radar {target} → {shipCells.Count} gemi hücresi");
-                    break;
-                case AttackMode.Torpedo:
-                    var results = game.UseTorpedo(_me, target);
-                    Log($"Sen: torpido {target} → {results.Count(r => r.Result.Outcome != ShotOutcome.Miss)} isabet");
-                    break;
-            }
-            _mode = AttackMode.Fire;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
-        {
-            Log("Geçersiz hamle: " + ex.Message);   // geçersiz seçim hak tüketmez (R6)
-        }
+        var roll = StartRoll.Decide(new RandomDice(_random));   // S1
+        _game = roll.FirstPlayerStarts
+            ? new Game(_me, _me.Board, _opponent, _opponent.Board)
+            : new Game(_opponent, _opponent.Board, _me, _me.Board);
+        _phase = Phase.Playing;
 
+        Log($"Zar: sen {roll.FirstPlayerRoll}, bilgisayar {roll.SecondPlayerRoll}. {StartText()}");
         Redraw();
-
-        if (game.IsOver)
-        {
-            ShowGameOverIfNeeded();   // oyun bittiyse bilgisayar döngüsünü başlatma
-            return;
-        }
-
         await RunComputerTurnsAsync();
     }
 
     private async Task RunComputerTurnsAsync()
     {
         var game = _game;   // bu arada yeni oyun başlarsa eski oyunun döngüsü dursun
-        if (game == null) return;
+        if (game == null || _aiController == null) return;
 
         _aiThinking = true;
         Redraw();
 
-        while (game == _game && !game.IsOver && game.Current == _ai)
+        while (game == _game && !game.IsOver && game.Current == _opponent)
         {
             await Task.Delay(700);   // oyuncu bilgisayarın hamlesini görebilsin
 
             // Beklerken durum değiştiyse (yeni oyun, oyun bitti, sıra geçti) hamle yapma.
-            if (game != _game || game.IsOver || game.Current != _ai) return;
+            if (game != _game || game.IsOver || game.Current != _opponent) return;
 
-            var move = _aiController.ChooseMove(game, _ai);
-            game.Apply(_ai, move);
-            Log($"Bilgisayar: {MoveName(move)}" +
-                (move.Type == MoveType.Fire ? $" → {Describe(_ai.Target[move.Target])}" : ""));
+            var move = _aiController.ChooseMove(game, _opponent);
+            game.Apply(_opponent, move);
+            Log(MoveLog(_opponent, move));
             Redraw();
         }
 
@@ -238,8 +249,137 @@ public partial class MainWindow : Window
         }
     }
 
+    // =====================================================================
+    // Ağ üzerinden oyun (M2)
+    // =====================================================================
+
+    private async Task StartNetworkGameAsync(bool isHost, string ip, int port)
+    {
+        int session = _session;
+        _me.Board.Lock();                                       // T12
+        _phase = Phase.Connecting;
+        Redraw();
+
+        try
+        {
+            TcpChannel channel;
+            if (isHost)
+            {
+                _host = TcpHost.Start(port);
+                Log($"Sunucu açıldı ({LocalIp()}:{port}). Rakip bekleniyor...");
+                channel = await _host.AcceptAsync();
+            }
+            else
+            {
+                Log($"{ip}:{port} adresine bağlanılıyor...");
+                channel = await TcpChannel.ConnectAsync(ip, port);
+            }
+
+            if (session != _session)        // beklerken "Yeni oyun"a basıldı
+            {
+                channel.Dispose();
+                return;
+            }
+            _channel = channel;
+
+            Log("Rakip bağlandı. Rakibin hazır olması bekleniyor...");
+            await Task.Run(() => NetworkSetup.ExchangeReady(channel));
+
+            var roll = isHost
+                ? NetworkSetup.HostRollDice(channel, new RandomDice(_random))   // S1: zarı sunucu atar
+                : await Task.Run(() => NetworkSetup.ClientReceiveDice(channel));
+
+            var (game, remote) = NetworkSetup.CreateGame(_me, isHost, roll, channel);
+            _game = game;
+            _opponent = remote;
+            _human = new HumanController();
+            _phase = Phase.Playing;
+
+            int mine = isHost ? roll.FirstPlayerRoll : roll.SecondPlayerRoll;
+            int theirs = isHost ? roll.SecondPlayerRoll : roll.FirstPlayerRoll;
+            Log($"Zar: sen {mine}, rakip {theirs}. {StartText()}");
+            Redraw();
+
+            await NetworkTurnLoop.RunAsync(game, _me, _human, remote, new RemoteController(channel), channel,
+                (who, move) => { Log(MoveLog(who, move)); Redraw(); });
+
+            CloseConnection();
+            Redraw();
+            ShowGameOverIfNeeded();
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or FormatException
+                                      or InvalidOperationException or OperationCanceledException)
+        {
+            if (session != _session) return;   // oyuncu yeni oyun başlattı ya da pencere kapanıyor
+
+            string reason = ex switch
+            {
+                SocketException => "Sunucuya bağlanılamadı. IP adresini ve portu kontrol et, sunucunun açık olduğundan emin ol.",
+                IOException => "Rakip bağlantıyı kapattı.",
+                FormatException => "Rakipten geçersiz bir mesaj geldi.",
+                _ => ex.Message
+            };
+
+            Log("Bağlantı hatası: " + reason);
+            MessageBox.Show(reason, "Bağlantı hatası", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StartPlacement();
+        }
+    }
+
+    private void CloseConnection()
+    {
+        _human?.Cancel();
+        _host?.Dispose();
+        _host = null;
+        _channel?.Dispose();
+        _channel = null;
+    }
+
+    // =====================================================================
+    // Oyuncunun hamlesi (iki modda ortak)
+    // =====================================================================
+
+    private async void EnemyCell_Clicked(Coordinate target)
+    {
+        if (!MyTurn) return;
+        var game = _game!;
+
+        var type = _mode switch
+        {
+            AttackMode.Radar => MoveType.Radar,
+            AttackMode.Torpedo => MoveType.Torpedo,
+            _ => MoveType.Fire
+        };
+        var move = new Move(type, target);
+
+        // Kurallar Game'de: geçersiz hamle hiç uygulanmaz ve hak tüketmez (R6).
+        if (!game.CanApply(_me, move, out var error))
+        {
+            Log("Geçersiz hamle: " + error);
+            return;
+        }
+        _mode = AttackMode.Fire;
+
+        if (IsNetworkGame)
+        {
+            _human!.Submit(move);   // ağ döngüsü hamleyi rakibe gönderir ve uygular
+            return;
+        }
+
+        game.Apply(_me, move);
+        Log(MoveLog(_me, move));
+        Redraw();
+
+        if (game.IsOver)
+        {
+            ShowGameOverIfNeeded();   // oyun bittiyse bilgisayar döngüsünü başlatma
+            return;
+        }
+
+        await RunComputerTurnsAsync();
+    }
+
     // E1–E2: oyun bitince kazananı ilan et ve tekrar oynamayı sor.
-    // E4'e göre mod seçim ekranına dönülmeli; o ekran gelene kadar yerleştirme aşamasına dönülür.
     private void ShowGameOverIfNeeded()
     {
         if (_game == null || !_game.IsOver || _gameOverShown) return;
@@ -251,7 +391,7 @@ public partial class MainWindow : Window
         var answer = MessageBox.Show($"{text}\n\nTekrar oynamak ister misin?", "Oyun bitti",
                                      MessageBoxButton.YesNo, MessageBoxImage.Information);
         if (answer == MessageBoxResult.Yes)
-            StartPlacement();
+            StartPlacement();   // E4: yerleştirme ve mod seçimi ekranına dönülür
     }
 
     private void RadarButton_Click(object sender, RoutedEventArgs e)
@@ -289,7 +429,7 @@ public partial class MainWindow : Window
     }
 
     // =====================================================================
-    // Çizim
+    // Çizim ve metinler
     // =====================================================================
 
     private void Redraw()
@@ -314,6 +454,9 @@ public partial class MainWindow : Window
         bool placing = _phase == Phase.Placement;
         AutoPlaceButton.IsEnabled = placing;
         StartButton.IsEnabled = placing;
+        ComputerRadio.IsEnabled = HostRadio.IsEnabled = ClientRadio.IsEnabled = placing;
+        IpBox.IsEnabled = placing && ClientRadio.IsChecked == true;
+        PortBox.IsEnabled = placing && ComputerRadio.IsChecked != true;
 
         RadarButton.Content = $"Radar ({_me.RadarsLeft})";
         TorpedoButton.Content = $"Torpido ({_me.TorpedoesLeft})";
@@ -329,10 +472,50 @@ public partial class MainWindow : Window
                 _ => "Ateş etmek için rakip tahtasına tıkla."
             };
 
-        StatusText.Text = _game == null ? "Gemilerini yerleştir"
-            : _game.IsOver ? (_game.Winner == _me ? "Kazandın!" : "Kaybettin.")
-            : _game.Current == _me ? "Sıra sende" : "Bilgisayar düşünüyor...";
+        StatusText.Text = _phase switch
+        {
+            Phase.Placement => "Gemilerini yerleştir",
+            Phase.Connecting => "Bağlantı bekleniyor...",
+            _ when _game!.IsOver => _game.Winner == _me ? "Kazandın!" : "Kaybettin.",
+            _ when _game!.Current == _me => "Sıra sende",
+            _ => IsNetworkGame ? "Rakibin hamlesi bekleniyor..." : "Bilgisayar düşünüyor..."
+        };
     }
+
+    private string StartText() =>
+        _game!.Current == _me ? "Sen başlıyorsun." : $"{_opponent.Name} başlıyor.";
+
+    // Kayıt satırı: atışlarda sonucu da yazar.
+    private string MoveLog(Player who, Move move)
+    {
+        string name = who == _me ? "Sen" : _opponent.Name;
+        string what = move.Type switch
+        {
+            MoveType.Radar => $"radar {move.Target}",
+            MoveType.Torpedo => $"torpido {move.Target}",
+            _ => $"{move.Target}"
+        };
+        if (move.Type != MoveType.Fire)
+            return $"{name}: {what}";
+
+        string result = who == _me ? Describe(_me.Target[move.Target]) : DescribeOwnCell(move.Target);
+        return $"{name}: {what} → {result}";
+    }
+
+    // Rakibin benim tahtama yaptığı atışın sonucu.
+    private string DescribeOwnCell(Coordinate cell)
+    {
+        var ship = _me.Board.ShipAt(cell);
+        return ship == null ? "ıska" : ship.IsSunk ? "battı!" : "isabet";
+    }
+
+    private static string Describe(CellState state) => state switch
+    {
+        CellState.Miss => "ıska",
+        CellState.Hit => "isabet",
+        CellState.Sunk => "battı!",
+        _ => ""
+    };
 
     private static Brush EnemyBrush(CellState state) => state switch
     {
@@ -344,27 +527,19 @@ public partial class MainWindow : Window
         _ => UnknownBrush
     };
 
-    private static string Describe(ShotOutcome outcome) => outcome switch
+    private static string LocalIp()
     {
-        ShotOutcome.Miss => "ıska",
-        ShotOutcome.Hit => "isabet",
-        _ => "battı!"
-    };
-
-    private static string Describe(CellState state) => state switch
-    {
-        CellState.Miss => "ıska",
-        CellState.Hit => "isabet",
-        CellState.Sunk => "battı!",
-        _ => ""
-    };
-
-    private static string MoveName(Move move) => move.Type switch
-    {
-        MoveType.Radar => $"radar {move.Target}",
-        MoveType.Torpedo => $"torpido {move.Target}",
-        _ => $"{move.Target}"
-    };
+        try
+        {
+            return Dns.GetHostEntry(Dns.GetHostName()).AddressList
+                       .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+                       ?.ToString() ?? "127.0.0.1";
+        }
+        catch (SocketException)
+        {
+            return "127.0.0.1";
+        }
+    }
 
     private void Log(string text)
     {

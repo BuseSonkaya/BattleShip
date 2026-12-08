@@ -69,24 +69,30 @@ public class RemoteController : IPlayerController
 }
 
 // Ağ oyununda bir tarafın tur döngüsü.
+// Ağ oyununda bir tarafın tur döngüsü.
 public static class NetworkTurnLoop
 {
     public static async Task RunAsync(Game game, Player local, IPlayerController localController,
                                       Player remote, IPlayerController remoteController,
-                                      IMessageChannel channel)
+                                      IMessageChannel channel,
+                                      Action<Player, Move>? onMoveApplied = null)
     {
         while (!game.IsOver)
         {
             if (game.Current == local)
             {
                 var move = await localController.GetNextMoveAsync(game, local);
-                channel.Send(Protocol.Encode(move));   // önce rakibe bildir
-                game.Apply(local, move);               // sonra uygula: RemoteBoard sonuçları bekler
+                if (!game.CanApply(local, move, out var error))
+                    throw new InvalidOperationException(error);   // geçersiz hamle rakibe hiç gönderilmez
+                channel.Send(Protocol.Encode(move));
+                game.Apply(local, move);
+                onMoveApplied?.Invoke(local, move);
             }
             else
             {
                 var move = await remoteController.GetNextMoveAsync(game, remote);
-                game.Apply(remote, move);              // rakibin hamlesini kendi Game'im doğrular
+                game.Apply(remote, move);                         // rakibin hamlesini kendi Game'im doğrular
+                onMoveApplied?.Invoke(remote, move);
             }
         }
     }

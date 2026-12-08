@@ -7,7 +7,21 @@
         <TextBlock x:Name="StatusText" DockPanel.Dock="Top" FontSize="16" FontWeight="Bold" Margin="0,0,0,8"/>
         <ListBox x:Name="LogList" DockPanel.Dock="Bottom" Height="140" Margin="0,8,0,0"/>
 
-        <StackPanel DockPanel.Dock="Right" Width="170" Margin="10,0,0,0">
+        <StackPanel DockPanel.Dock="Right" Width="190" Margin="10,0,0,0">
+            <GroupBox Header="Oyun modu" Margin="0,0,0,10">
+                <StackPanel Margin="4">
+                    <RadioButton x:Name="ComputerRadio" Content="Bilgisayara karşı" IsChecked="True"
+                                 Checked="ModeRadio_Checked" Margin="0,2"/>
+                    <RadioButton x:Name="HostRadio" Content="Sunucu ol" Checked="ModeRadio_Checked" Margin="0,2"/>
+                    <RadioButton x:Name="ClientRadio" Content="Sunucuya bağlan" Checked="ModeRadio_Checked" Margin="0,2"/>
+                    <TextBlock x:Name="MyIpText" Margin="0,6,0,2" TextWrapping="Wrap" Foreground="DimGray"/>
+                    <TextBlock Text="Sunucu IP:" Margin="0,4,0,0"/>
+                    <TextBox x:Name="IpBox" Text="127.0.0.1"/>
+                    <TextBlock Text="Port:" Margin="0,4,0,0"/>
+                    <TextBox x:Name="PortBox" Text="9090"/>
+                </StackPanel>
+            </GroupBox>
+
             <Button x:Name="AutoPlaceButton" Content="Otomatik yerleştir" Click="AutoPlace_Click" Margin="0,0,0,6" Padding="6"/>
             <Button x:Name="StartButton" Content="Başla" Click="Start_Click" Margin="0,0,0,18" Padding="6" FontWeight="Bold"/>
 
