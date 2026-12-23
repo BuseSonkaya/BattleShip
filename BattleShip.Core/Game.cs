@@ -80,15 +80,13 @@ public class Game
 
     // ---------- Hamleler ----------
 
-    public void Apply(Player player, Move move)
+    // Hamleyi uygular ve sonucunu döndürür (TC-10: kayıt satırı radar ve torpido sonucunu da yazabilsin).
+    public MoveResult Apply(Player player, Move move) => move.Type switch
     {
-        switch (move.Type)
-        {
-            case MoveType.Fire: Fire(player, move.Target); break;
-            case MoveType.Radar: UseRadar(player, move.Target); break;
-            case MoveType.Torpedo: UseTorpedo(player, move.Target); break;
-        }
-    }
+        MoveType.Radar => new MoveResult(ScannedShipCells: UseRadar(player, move.Target)),
+        MoveType.Torpedo => new MoveResult(TorpedoShots: UseTorpedo(player, move.Target)),
+        _ => new MoveResult(Shot: Fire(player, move.Target))
+    };
 
     public ShotResult Fire(Player shooter, Coordinate target)
     {

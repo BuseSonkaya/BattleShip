@@ -236,8 +236,8 @@ public partial class MainWindow : Window
             if (game != _game || game.IsOver || game.Current != _opponent) return;
 
             var move = _aiController.ChooseMove(game, _opponent);
-            game.Apply(_opponent, move);
-            Log(MoveLog(_opponent, move));
+            var result = game.Apply(_opponent, move);
+            Log(MoveLog(_opponent, move, result));
             Redraw();
         }
 
@@ -301,7 +301,7 @@ public partial class MainWindow : Window
             Redraw();
 
             await NetworkTurnLoop.RunAsync(game, _me, _human, remote, new RemoteController(channel), channel,
-                (who, move) => { Log(MoveLog(who, move)); Redraw(); });
+                (who, move, result) => { Log(MoveLog(who, move, result)); Redraw(); });
 
             CloseConnection();
             Redraw();
@@ -366,8 +366,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        game.Apply(_me, move);
-        Log(MoveLog(_me, move));
+        var result = game.Apply(_me, move);
+        Log(MoveLog(_me, move, result));
         Redraw();
 
         if (game.IsOver)
@@ -485,8 +485,8 @@ public partial class MainWindow : Window
     private string StartText() =>
         _game!.Current == _me ? "Sen başlıyorsun." : $"{_opponent.Name} başlıyor.";
 
-    // Kayıt satırı: atışlarda sonucu da yazar.
-    private string MoveLog(Player who, Move move)
+    // Kayıt satırı: atış, radar ve torpidoda sonucu da yazar (TC-10).
+    private string MoveLog(Player who, Move move, MoveResult result)
     {
         string name = who == _me ? "Sen" : _opponent.Name;
         string what = move.Type switch
@@ -495,27 +495,8 @@ public partial class MainWindow : Window
             MoveType.Torpedo => $"torpido {move.Target}",
             _ => $"{move.Target}"
         };
-        if (move.Type != MoveType.Fire)
-            return $"{name}: {what}";
-
-        string result = who == _me ? Describe(_me.Target[move.Target]) : DescribeOwnCell(move.Target);
-        return $"{name}: {what} → {result}";
+        return $"{name}: {what} → {result.Describe()}";
     }
-
-    // Rakibin benim tahtama yaptığı atışın sonucu.
-    private string DescribeOwnCell(Coordinate cell)
-    {
-        var ship = _me.Board.ShipAt(cell);
-        return ship == null ? "ıska" : ship.IsSunk ? "battı!" : "isabet";
-    }
-
-    private static string Describe(CellState state) => state switch
-    {
-        CellState.Miss => "ıska",
-        CellState.Hit => "isabet",
-        CellState.Sunk => "battı!",
-        _ => ""
-    };
 
     private static Brush EnemyBrush(CellState state) => state switch
     {

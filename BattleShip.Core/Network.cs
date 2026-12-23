@@ -75,7 +75,7 @@ public static class NetworkTurnLoop
     public static async Task RunAsync(Game game, Player local, IPlayerController localController,
                                       Player remote, IPlayerController remoteController,
                                       IMessageChannel channel,
-                                      Action<Player, Move>? onMoveApplied = null)
+                                      Action<Player, Move, MoveResult>? onMoveApplied = null)
     {
         while (!game.IsOver)
         {
@@ -85,14 +85,14 @@ public static class NetworkTurnLoop
                 if (!game.CanApply(local, move, out var error))
                     throw new InvalidOperationException(error);   // geçersiz hamle rakibe hiç gönderilmez
                 channel.Send(Protocol.Encode(move));
-                game.Apply(local, move);
-                onMoveApplied?.Invoke(local, move);
+                var result = game.Apply(local, move);
+                onMoveApplied?.Invoke(local, move, result);
             }
             else
             {
                 var move = await remoteController.GetNextMoveAsync(game, remote);
-                game.Apply(remote, move);                         // rakibin hamlesini kendi Game'im doğrular
-                onMoveApplied?.Invoke(remote, move);
+                var result = game.Apply(remote, move);            // rakibin hamlesini kendi Game'im doğrular
+                onMoveApplied?.Invoke(remote, move, result);
             }
         }
     }

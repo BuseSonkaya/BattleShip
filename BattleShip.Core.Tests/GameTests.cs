@@ -186,5 +186,30 @@ public class GameTests
         Assert.Equal(3, a.RadarsLeft);
     }
 
+    // ---------- TC-10: Apply hamlenin sonucunu döndürür ----------
 
+    [Fact]
+    public void Apply_Radar_GemiHucreleriniDondurur()            // TC-10
+    {
+        var (game, a, _) = NewGame();                            // B'nin gemisi B5-B6
+        var result = game.Apply(a, new Move(MoveType.Radar, C("A4")));   // A4-D7 alanı
+        Assert.Equal(new[] { C("B5"), C("B6") }, result.ScannedShipCells);
+        Assert.Equal("2 gemi hücresi", result.Describe());
+    }
+
+    [Fact]
+    public void Apply_Torpido_VurulanHucreleriVeSonuclariDondurur()   // TC-10
+    {
+        var (game, a, _) = NewGame();
+        var result = game.Apply(a, new Move(MoveType.Torpedo, C("A5")));  // A4-B6: 6 hücre, B5 ve B6 gemi
+        Assert.Equal(6, result.TorpedoShots!.Count);
+        Assert.Equal("B5 isabet, B6 battı!, 4 ıska", result.Describe());
+    }
+
+    [Fact]
+    public void Apply_NormalAtis_SonucuDondurur()                // TC-10: eski davranış korunur
+    {
+        var (game, a, _) = NewGame();
+        Assert.Equal("ıska", game.Apply(a, new Move(MoveType.Fire, C("E5"))).Describe());
+    }
 }
